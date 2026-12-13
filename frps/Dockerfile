@@ -1,4 +1,4 @@
-ARG FRP_VERSION=v0.71.1
+ARG FRP_VERSION=v0.72.1
 
 FROM --platform=$BUILDPLATFORM alpine:latest AS source
 ARG FRP_VERSION
