@@ -14,6 +14,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   check-version-change:
     runs-on: ubuntu-latest
@@ -81,6 +85,8 @@ jobs:
           context: .
           target: ${{ matrix.target }}
           platforms: linux/amd64,linux/arm64
+          pull: true
+          no-cache: ${{ github.event.inputs.force_build == 'true' }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
@@ -91,3 +97,35 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}
           sbom: true
           provenance: true
+
+  sync-to-dockerhub:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Install skopeo
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y skopeo
+
+      - name: Log in to GHCR
+        run: skopeo login ghcr.io --username "${{ github.repository_owner }}" --password "${{ secrets.GITHUB_TOKEN }}"
+
+      - name: Log in to Docker Hub
+        run: skopeo login docker.io --username "${{ secrets.DOCKERHUB_USERNAME }}" --password "${{ secrets.DOCKERHUB_TOKEN }}"
+
+      - name: Sync images to Docker Hub
+        run: |
+          set -eu
+          OWNER="$(printf '%s' '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+          sync_tag() {
+            echo "Syncing $1 -> $2 ..."
+            skopeo copy --all "docker://ghcr.io/${OWNER}/$1" "docker://docker.io/${OWNER}/$2"
+          }
+          sync_tag frpc:latest        frpc:latest
+          sync_tag frpc-modern:latest frpc:latest-modern
+          sync_tag frps:latest        frps:latest
+          sync_tag frps-modern:latest frps:latest-modern
+          echo "All images synced to Docker Hub"
