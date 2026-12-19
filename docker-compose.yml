@@ -1,0 +1,10 @@
+services:
+  frps:
+    image: ghcr.io/lordarrin/frps:latest
+    network_mode: host
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - /home/user/frps.toml:/tmp/frp/frps.toml:ro
+    restart: unless-stopped
