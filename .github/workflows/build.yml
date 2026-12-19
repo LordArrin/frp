@@ -50,6 +50,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
     strategy:
       matrix:
         include:
@@ -73,6 +74,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: sigstore/cosign-installer@v3
       - uses: docker/metadata-action@v5
         id: meta
         with:
@@ -81,6 +83,7 @@ jobs:
             type=raw,value=latest
             type=raw,value=${{ needs.check-version-change.outputs.frp_version }}
       - uses: docker/build-push-action@v6
+        id: build
         with:
           context: .
           target: ${{ matrix.target }}
@@ -97,6 +100,12 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}
           sbom: true
           provenance: true
+      - name: Sign image (keyless, GitHub OIDC)
+        run: |
+          set -eu
+          OWNER="$(printf '%s' '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+          cosign sign --yes --recursive \
+            "ghcr.io/${OWNER}/${{ matrix.service }}@${{ steps.build.outputs.digest }}"
 
   sync-to-dockerhub:
     needs: build
@@ -104,28 +113,39 @@ jobs:
     permissions:
       contents: read
       packages: read
+      id-token: write
     steps:
       - name: Install skopeo
         run: |
           sudo apt-get update
           sudo apt-get install -y skopeo
 
-      - name: Log in to GHCR
-        run: skopeo login ghcr.io --username "${{ github.repository_owner }}" --password "${{ secrets.GITHUB_TOKEN }}"
+      - uses: sigstore/cosign-installer@v3
 
-      - name: Log in to Docker Hub
-        run: skopeo login docker.io --username "${{ secrets.DOCKERHUB_USERNAME }}" --password "${{ secrets.DOCKERHUB_TOKEN }}"
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Sync images to Docker Hub
+      - name: Sync images to Docker Hub and sign
         run: |
           set -eu
           OWNER="$(printf '%s' '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+          AUTH="$HOME/.docker/config.json"
           sync_tag() {
             echo "Syncing $1 -> $2 ..."
-            skopeo copy --all "docker://ghcr.io/${OWNER}/$1" "docker://docker.io/${OWNER}/$2"
+            skopeo copy --authfile "$AUTH" --all \
+              "docker://ghcr.io/${OWNER}/$1" "docker://docker.io/${OWNER}/$2"
+            DIGEST="$(skopeo inspect --authfile "$AUTH" --format '{{.Digest}}' "docker://docker.io/${OWNER}/$2")"
+            cosign sign --yes --recursive "docker.io/${OWNER}/$2@${DIGEST}"
           }
           sync_tag frpc:latest        frpc:latest
           sync_tag frpc-modern:latest frpc:latest-modern
           sync_tag frps:latest        frps:latest
           sync_tag frps-modern:latest frps:latest-modern
-          echo "All images synced to Docker Hub"
+          echo "All images synced and signed"
