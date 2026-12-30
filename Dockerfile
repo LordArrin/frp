@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-ARG FRP_VERSION=v0.72.1
+ARG FRP_VERSION=v0.73.0
 
 FROM --platform=$BUILDPLATFORM alpine:latest AS source
 ARG FRP_VERSION
